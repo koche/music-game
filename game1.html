@@ -1,0 +1,435 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Idol Rhythm - 頻譜音高分流版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@900&family=Outfit:wght@900&display=swap');
+
+        :root {
+            --lane-0: #ff007f; 
+            --lane-1: #ff8800; 
+            --lane-2: #00f2ff; 
+            --lane-3: #7700ff; 
+        }
+
+        body {
+            background-color: #020305;
+            color: white;
+            overflow: hidden;
+            font-family: 'Outfit', 'Noto Sans TC', sans-serif;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #bg-canvas { position: absolute; inset: 0; z-index: 0; }
+        
+        .glass-panel {
+            background: rgba(8, 10, 20, 0.95);
+            backdrop-filter: blur(30px);
+            border: 2px solid rgba(0, 242, 255, 0.2);
+            box-shadow: 0 0 60px rgba(0, 242, 255, 0.1);
+        }
+
+        .title-glow {
+            text-shadow: 0 0 15px var(--lane-2), 0 0 30px var(--lane-3);
+        }
+
+        #judge-text {
+            pointer-events: none;
+            z-index: 100;
+            position: absolute;
+            left: 50%;
+            top: 45%;
+            transform: translate(-50%, -50%);
+            opacity: 0;
+            font-weight: 900;
+            font-size: 4rem;
+            text-shadow: 0 0 25px white;
+        }
+
+        @keyframes hitPop {
+            0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0; }
+            15% { transform: translate(-50%, -50%) scale(1.3); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+        }
+        .animate-hit { animation: hitPop 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+
+        .progress-container {
+            position: absolute; top: 0; left: 0; width: 100%; height: 8px;
+            background: rgba(255, 255, 255, 0.05); z-index: 60;
+        }
+        #progress-bar {
+            width: 0%; height: 100%;
+            background: linear-gradient(90deg, var(--lane-0), var(--lane-2), var(--lane-3));
+        }
+
+        .lane-highlight {
+            position: absolute; bottom: 0; height: 100%; width: 25%;
+            opacity: 0; transition: opacity 0.05s;
+        }
+        .active-0 { background: linear-gradient(to top, var(--lane-0), transparent); opacity: 0.25 !important; }
+        .active-1 { background: linear-gradient(to top, var(--lane-1), transparent); opacity: 0.25 !important; }
+        .active-2 { background: linear-gradient(to top, var(--lane-2), transparent); opacity: 0.25 !important; }
+        .active-3 { background: linear-gradient(to top, var(--lane-3), transparent); opacity: 0.25 !important; }
+
+        .rank-badge {
+            font-size: 7rem;
+            line-height: 1;
+            font-weight: 900;
+            background: linear-gradient(to bottom, #fff, #00f2ff);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        /* 延遲設定拉桿樣式 */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 9999px;
+            height: 8px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            background: #00f2ff;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            cursor: pointer;
+            box-shadow: 0 0 10px #00f2ff;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen">
+
+    <!-- 背景 Canvas 渲染星空 -->
+    <canvas id="bg-canvas" class="block"></canvas>
+    <div class="progress-container"><div id="progress-bar"></div></div>
+
+    <!-- 啟動選單 -->
+    <div id="setup-panel" class="absolute inset-0 z-[70] flex items-center justify-center p-6 bg-black/95">
+        <div class="glass-panel p-10 rounded-[3rem] w-full max-w-sm text-center border-t-8 border-cyan-500 shadow-2xl relative overflow-hidden">
+            <div class="relative z-10">
+                <h1 class="text-4xl font-black italic mb-2 tracking-tighter title-glow">PITCH<br><span class="text-cyan-400">SYNC</span></h1>
+                <p class="text-[10px] tracking-[0.5em] text-cyan-400 font-bold mb-8 opacity-90 uppercase">頻譜音高分流 / 動態校正版</p>
+                
+                <div class="space-y-4 mb-8">
+                    <div class="p-6 bg-white/5 rounded-2xl border border-white/10 cursor-pointer hover:border-cyan-400 transition-all" onclick="triggerUpload()">
+                        <span class="text-sm font-black block text-cyan-400" id="custom-text">上傳本地 MP3 歌曲</span>
+                        <span class="text-[9px] text-slate-400 uppercase mt-2 block" id="sub-text">離線傅立葉分析：音符依據音高自動分軌！</span>
+                        <input type="file" id="file-input" accept="audio/*" class="hidden" onchange="handleFile(this)">
+                    </div>
+                </div>
+
+                <!-- 手動延遲調校拉桿 -->
+                <div class="mb-8 text-left bg-white/5 p-4 rounded-2xl border border-white/5">
+                    <div class="flex justify-between items-center text-xs font-bold mb-2">
+                        <span class="text-slate-400">聽覺與視覺對拍微調 (Offset)</span>
+                        <span id="offset-val-setup" class="text-cyan-400">+120ms</span>
+                    </div>
+                    <input type="range" id="latency-slider-setup" min="-300" max="300" value="120" class="w-full cursor-pointer" oninput="syncLatency(this.value)">
+                    <div class="flex justify-between text-[8px] text-slate-500 mt-2">
+                        <span>音符跑太慢 (-)</span>
+                        <span>音符跑太快 (+)</span>
+                    </div>
+                </div>
+
+                <button id="start-btn" class="w-full bg-gradient-to-r from-cyan-600 to-blue-600 text-white py-4 rounded-2xl font-black text-xl italic tracking-widest hover:scale-105 transition-transform">開始演出</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 自訂錯誤訊息提示框 -->
+    <div id="error-dialog" class="hidden absolute inset-0 z-[99] flex items-center justify-center bg-black/80">
+        <div class="glass-panel p-8 rounded-3xl w-full max-w-xs text-center border border-red-500">
+            <h3 class="text-lg font-black text-red-400 mb-2">提示</h3>
+            <p id="error-message" class="text-sm text-slate-300 mb-6">請先上傳 MP3 音樂！</p>
+            <button onclick="closeError()" class="px-6 py-2 bg-red-600 text-white font-bold rounded-xl text-xs uppercase tracking-widest">確認</button>
+        </div>
+    </div>
+
+    <!-- 結算統計 -->
+    <div id="result-panel" class="hidden absolute inset-0 z-[80] flex items-center justify-center bg-black/98 p-6">
+        <div class="glass-panel p-8 rounded-[3rem] w-full max-w-md text-center border border-white/20">
+            <div class="text-cyan-400 text-sm font-black tracking-[0.8em] mb-4 uppercase">挑戰統計結果</div>
+            
+            <div class="flex justify-between items-center mb-8 bg-white/5 p-6 rounded-3xl">
+                <div class="text-left">
+                    <div class="text-[10px] text-slate-400 font-bold uppercase tracking-widest">最終分數</div>
+                    <div id="final-score" class="text-5xl font-black italic tracking-tighter">000000</div>
+                </div>
+                <div id="rank-display" class="rank-badge">S</div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 mb-8">
+                <div class="bg-white/5 p-4 rounded-2xl border border-white/5">
+                    <div class="text-[10px] text-cyan-300 mb-1 font-bold">PERFECT</div>
+                    <div id="stat-perfect" class="text-2xl font-black text-cyan-400">0</div>
+                </div>
+                <div class="bg-white/5 p-4 rounded-2xl border border-white/5">
+                    <div class="text-[10px] text-yellow-300 mb-1 font-bold">GOOD</div>
+                    <div id="stat-good" class="text-2xl font-black text-yellow-400">0</div>
+                </div>
+                <div class="bg-white/5 p-4 rounded-2xl border border-white/5">
+                    <div class="text-[10px] text-rose-300 mb-1 font-bold">MISS</div>
+                    <div id="stat-miss" class="text-2xl font-black text-rose-500">0</div>
+                </div>
+                <div class="bg-white/5 p-4 rounded-2xl border border-white/5">
+                    <div class="text-[10px] text-white mb-1 font-bold">MAX COMBO</div>
+                    <div id="stat-max-combo" class="text-2xl font-black text-white">0</div>
+                </div>
+            </div>
+            
+            <div class="flex gap-4">
+                <button onclick="location.reload()" class="flex-1 bg-gradient-to-r from-cyan-600 to-blue-600 text-white py-4 rounded-2xl font-black text-xs uppercase tracking-widest hover:brightness-110 transition-all">再戰一次</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 遊戲中頂部即時調整與 UI 顯示 -->
+    <div class="absolute top-14 left-8 right-8 flex justify-between items-start z-10">
+        <div class="flex flex-col">
+            <div id="score" class="text-xl font-mono text-white/30 tracking-widest mb-2">000000</div>
+            <div id="combo-container" class="opacity-0 transition-all transform scale-100">
+                <div id="combo-label" class="text-[10px] font-black text-cyan-400 tracking-[0.3em] mb-[-10px] ml-1">COMBO</div>
+                <div id="combo" class="text-8xl font-black italic text-white tracking-tighter">0</div>
+            </div>
+        </div>
+        
+        <!-- 遊戲中即時對拍微調拉桿與提示 -->
+        <div class="bg-black/60 backdrop-blur-md p-4 rounded-2xl border border-white/10 w-52">
+            <div class="flex justify-between items-center text-[10px] font-bold mb-1">
+                <span class="text-slate-400">手感微調 (Offset)</span>
+                <span id="offset-val-game" class="text-cyan-400">+120ms</span>
+            </div>
+            <input type="range" id="latency-slider-game" min="-300" max="300" value="120" class="w-full cursor-pointer" oninput="syncLatency(this.value)">
+            <p class="text-[8px] text-slate-500 mt-2 leading-tight">
+                ※ 拍子先到，音符才到：往 <span class="text-cyan-400 font-bold">正值 (+)</span> 拉<br>
+                ※ 音符先到，拍子才到：往 <span class="text-cyan-400 font-bold">負值 (-)</span> 拉
+            </p>
+        </div>
+    </div>
+
+    <div id="judge-text"></div>
+
+    <div class="relative" id="game-container">
+        <!-- 遊戲主要 Canvas -->
+        <canvas id="game-canvas" class="block"></canvas>
+        <div id="touch-overlay" class="absolute inset-0 pointer-events-none flex"></div>
+        
+        <!-- 按鍵輔助 -->
+        <div class="absolute bottom-4 left-0 right-0 flex justify-between px-2 text-center pointer-events-none opacity-20 text-xs font-bold font-mono">
+            <div class="w-1/4">D</div>
+            <div class="w-1/4">F</div>
+            <div class="w-1/4">J</div>
+            <div class="w-1/4">K</div>
+        </div>
+    </div>
+
+    <script>
+        const bgCanvas = document.getElementById('bg-canvas');
+        const bgCtx = bgCanvas.getContext('2d');
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const progressBar = document.getElementById('progress-bar');
+        
+        let width, height, laneWidth, gameActive = false;
+        let score = 0, combo = 0, maxCombo = 0;
+        let stats = { perfect: 0, good: 0, miss: 0, total: 0 };
+        let notes = [], sparks = [], bgStars = [];
+        let audioCtx = null, source = null, customBuffer = null, songDuration = 60000;
+        let startTime = 0;
+
+        // --- 核心手感與微調參數 ---
+        const NOTE_SPEED = 9.0; // 音符下落速度 (像素/幀)
+        let latencyCompensation = 0.12; // 預設 120ms 的對位校正
+
+        let preAnalyzedBeats = []; // 儲存預分析出來的拍子與頻域對應軌道數據
+        let nextBeatIndex = 0; // 當前準備發射的音符索引
+        let lastLaneNoteTimes = [0, 0, 0, 0]; // 防止單軌音符黏死
+
+        const keyState = { 'd': false, 'f': false, 'j': false, 'k': false };
+        const LANE_COUNT = 4;
+        const KEYS = ['d', 'f', 'j', 'k'];
+        const HIT_Y_RATIO = 0.88;
+
+        function resize() {
+            bgCanvas.width = window.innerWidth;
+            bgCanvas.height = window.innerHeight;
+            width = Math.min(window.innerWidth * 0.95, 420);
+            height = window.innerHeight * 0.95;
+            canvas.width = width; canvas.height = height;
+            laneWidth = width / LANE_COUNT;
+            
+            const touchOverlay = document.getElementById('touch-overlay');
+            touchOverlay.innerHTML = '';
+            for(let i=0; i<LANE_COUNT; i++) {
+                const div = document.createElement('div');
+                div.className = `lane-highlight`;
+                div.style.left = (i * 25) + '%';
+                div.id = `lane-light-${i}`;
+                touchOverlay.appendChild(div);
+            }
+
+            // 生成靜態星空背景點
+            bgStars = Array.from({length: 45}, () => ({
+                x: Math.random() * bgCanvas.width,
+                y: Math.random() * bgCanvas.height,
+                size: Math.random() * 1.5 + 0.5,
+                color: 'rgba(255,255,255,0.15)'
+            }));
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 雙向同步主畫面與遊戲中的延遲調校值
+        function syncLatency(value) {
+            latencyCompensation = parseFloat(value) / 1000;
+            document.getElementById('latency-slider-setup').value = value;
+            document.getElementById('latency-slider-game').value = value;
+            
+            const sign = value >= 0 ? '+' : '';
+            document.getElementById('offset-val-setup').innerText = `${sign}${value}ms`;
+            document.getElementById('offset-val-game').innerText = `${sign}${value}ms`;
+        }
+
+        function triggerUpload() { document.getElementById('file-input').click(); }
+
+        function handleFile(input) {
+            const file = input.files[0];
+            if (file) {
+                document.getElementById('custom-text').innerText = "AI 正在同步音軌拍子與音高...";
+                document.getElementById('sub-text').innerText = "正在讀取音頻二進位檔案...";
+                const reader = new FileReader();
+                reader.onload = async function(e) {
+                    try {
+                        if (!audioCtx) {
+                            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                        }
+                        customBuffer = await audioCtx.decodeAudioData(e.target.result);
+                        document.getElementById('custom-text').innerText = "音樂傅立葉解析完成！";
+                        document.getElementById('sub-text').innerText = "音階分軌已就緒，隨時可以演出。";
+                        songDuration = customBuffer.duration * 1000;
+                    } catch (error) {
+                        showError("解碼失敗，請確認檔案格式是否為 MP3！");
+                    }
+                };
+                reader.readAsArrayBuffer(file);
+            }
+        }
+
+        // --- 核心升級：記憶體傅立葉音軌音高分流演算法 ---
+        function analyzeMusicSynchronously(buffer) {
+            const channelData = buffer.getChannelData(0);
+            const sampleRate = buffer.sampleRate;
+            const tempBeats = [];
+
+            // 每 20 毫秒切成一個區塊進行能量振幅掃描 (時域)
+            const chunkSize = Math.floor(sampleRate * 0.020);
+            const energyArray = [];
+
+            let maxRMS = 0;
+            let minRMS = 1.0;
+
+            for (let i = 0; i < channelData.length; i += chunkSize) {
+                let sum = 0;
+                const end = Math.min(i + chunkSize, channelData.length);
+                for (let j = i; j < end; j++) {
+                    sum += channelData[j] * channelData[j];
+                }
+                const rms = Math.sqrt(sum / chunkSize);
+                if (rms > maxRMS) maxRMS = rms;
+                if (rms < minRMS) minRMS = rms;
+                energyArray.push({ index: i, time: i / sampleRate, rms: rms });
+            }
+
+            // 安全防呆
+            if (maxRMS - minRMS < 0.001) {
+                for (let t = 0; t < buffer.duration; t += 0.4) {
+                    tempBeats.push({ time: t, lane: Math.floor(t * 2.5) % LANE_COUNT });
+                }
+                return tempBeats;
+            }
+
+            // 觸發門檻
+            let threshold = minRMS + (maxRMS - minRMS) * 0.25;
+            const minPeakDistance = 0.18; // 最小發行間隔 (180ms)
+            let lastBeatTime = -minPeakDistance;
+
+            for (let i = 1; i < energyArray.length - 1; i++) {
+                const prev = energyArray[i - 1].rms;
+                const curr = energyArray[i].rms;
+                const next = energyArray[i + 1].rms;
+                const e = energyArray[i];
+
+                if (curr > prev && curr > next && curr > threshold && (e.time - lastBeatTime > minPeakDistance)) {
+                    
+                    // --- 傅立葉分析（DFT）定位該重拍的音高頻率屬性 ---
+                    const peakSampleIdx = e.index;
+                    const N = 256; // 採用 256 點分析窗口
+                    const chunk = new Float32Array(N);
+                    const start = Math.max(0, peakSampleIdx - N / 2);
+                    for (let j = 0; j < N; j++) {
+                        if (start + j < channelData.length) {
+                            chunk[j] = channelData[start + j];
+                        }
+                    }
+
+                    // 快速計算實數離散傅立葉變換的前 128 個頻帶幅值 (分析 0 - 22050Hz)
+                    const magnitudes = new Float32Array(128);
+                    for (let k = 1; k < 128; k++) {
+                        let real = 0;
+                        let imag = 0;
+                        for (let n = 0; n < N; n++) {
+                            const angle = (2 * Math.PI * k * n) / N;
+                            real += chunk[n] * Math.cos(angle);
+                            imag -= chunk[n] * Math.sin(angle);
+                        }
+                        magnitudes[k] = Math.sqrt(real * real + imag * imag);
+                    }
+
+                    // 將 128 個頻譜區間分為四個音高頻段，以對應四條音階軌道
+                    // k 頻段轉換為實際頻率公式：Hz = k * (sampleRate / N)
+                    // 以 44100Hz 為例，每個 k 跨度約 172Hz
+                    
+                    let bassEnergy = 0;     // 軌道 0: 低音區 (k: 1~3, 約 172Hz - 516Hz)
+                    let midLowEnergy = 0;   // 軌道 1: 中低音區 (k: 4~10, 約 688Hz - 1720Hz)
+                    let midHighEnergy = 0;  // 軌道 2: 中高音區 (k: 11~26, 約 1892Hz - 4472Hz)
+                    let highEnergy = 0;     // 軌道 3: 高音區 (k: 27~127, 約 4644Hz - 21800Hz)
+
+                    for (let k = 1; k <= 3; k++) bassEnergy += magnitudes[k];
+                    for (let k = 4; k <= 10; k++) midLowEnergy += magnitudes[k];
+                    for (let k = 11; k <= 26; k++) midHighEnergy += magnitudes[k];
+                    for (let k = 27; k < 128; k++) highEnergy += magnitudes[k];
+
+                    // 套用黃金增益權重補償（解決高頻能量天然較弱、音符分流失衡的問題）
+                    bassEnergy *= 1.0;
+                    midLowEnergy *= 1.5;
+                    midHighEnergy *= 2.2;
+                    highEnergy *= 3.5;
+
+                    // 找出能量最強的音高段落，並指定至對應的軌道
+                    let chosenLane = 0;
+                    let maxEnergy = bassEnergy;
+
+                    if (midLowEnergy > maxEnergy) {
+                        maxEnergy = midLowEnergy;
+                        chosenLane = 1;
+                    }
+                    if (midHighEnergy > maxEnergy) {
+                        maxEnergy = midHighEnergy;
+                        chosenLane = 2;
+                    }
+                    if (highEnergy > maxEnergy) {
+                        maxEnergy = highEnergy;
+                        chosenLane = 3;
+                    }
+
+                    tempBeats.push({
+                        time: e.time,
+  
